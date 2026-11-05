@@ -12,7 +12,7 @@ _folder = Path(tempfile.mkdtemp(prefix="piserver-tests-"))
 (_folder / "api_token").write_text(TOKEN)
 os.environ["ENVMONITOR_TOKEN_FILE"] = str(_folder / "api_token")
 os.environ["ENVMONITOR_DB"] = str(_folder / "unused.db")
-os.environ["ENVMONITOR_THRESHOLDS"] = str(_folder / "thresholds-not-yet.json")
+os.environ["ENVMONITOR_THRESHOLDS"] = str(REPO / "thresholds.example.json")
 
 import app  # noqa: E402  (must follow the environment setup)
 import db  # noqa: E402

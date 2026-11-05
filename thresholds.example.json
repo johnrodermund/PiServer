@@ -1,0 +1,8 @@
+{
+  "ph":   {"valid": [2, 10],   "target": [5.5, 6.5],  "drift_per_hour": 0.05, "noisy_std": 0.3},
+  "ec":   {"valid": [0, 5000], "target": [200, 1000], "drift_per_hour": 10,   "noisy_std": 50},
+  "temp": {"valid": [30, 99],  "target": [60, 80],    "drift_per_hour": 1.0,  "noisy_std": 2.0},
+  "stuck_min_count": 6,
+  "silent_intervals": 3,
+  "default_interval_s": 600
+}

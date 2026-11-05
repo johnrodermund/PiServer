@@ -22,11 +22,22 @@ SEVERITY_RANK = {"OK": 0, "WATCH": 1, "ACT": 2}
 # Flag id -> (severity, owner-facing cause and check). Code owns this, never the model.
 FLAG_TABLE = {
     "ph_out_of_range": ("ACT", "pH probe or wiring fault; check the probe connection and recalibrate."),
+    "ph_off_target": ("WATCH", "pH is outside the ideal range; check the nutrient mix and adjust pH."),
+    "ph_drift": ("WATCH", "pH is moving steadily; check the nutrient mix and the probe calibration."),
     "ph_noisy": ("WATCH", "Unstable pH signal; check the probe cable and ground connection."),
+    "ph_stuck": ("WATCH", "pH has not changed at all; check that the probe is in the water and connected."),
     "ph_adc_decay": ("WATCH", "pH input reads like a floating pin; check the signal wire to the board."),
-    "temp_sensor_fault": ("ACT", "Temperature sensor not responding; check the DS18B20 wiring."),
     "ec_out_of_range": ("ACT", "EC probe fault; check the probe and its connection."),
-    "readings_missing": ("WATCH", "Readings stopped arriving; check the monitor's power and Wi-Fi."),
+    "ec_off_target": ("WATCH", "EC is outside the ideal range; check the nutrient strength."),
+    "ec_drift": ("WATCH", "EC is moving steadily; check the water level and nutrient strength."),
+    "ec_noisy": ("WATCH", "Unstable EC signal; check the probe cable and connection."),
+    "ec_stuck": ("WATCH", "EC has not changed at all; check that the probe is in the water and connected."),
+    "temp_out_of_range": ("ACT", "Temperature sensor not responding; check the DS18B20 wiring."),
+    "temp_off_target": ("WATCH", "Water temperature is outside the ideal range; check the heater or room temperature."),
+    "temp_drift": ("WATCH", "Water temperature is moving steadily; check the heater or room temperature."),
+    "temp_noisy": ("WATCH", "Unstable temperature signal; check the DS18B20 wiring."),
+    "temp_stuck": ("WATCH", "Water temperature has not changed at all; check the DS18B20 wiring."),
+    "device_silent": ("WATCH", "Readings stopped arriving; check the monitor's power and Wi-Fi."),
 }
 
 SYSTEM_PROMPT = (

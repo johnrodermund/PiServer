@@ -19,3 +19,5 @@ def rows(ph=None, ec=None, water_temp_f=None, start=START, step_min=10):
             row[name] = values[i] if values is not None else None
         out.append(row)
     return out
+
+REPO_EXAMPLE = __import__("pathlib").Path(__file__).resolve().parent.parent / "thresholds.example.json"
