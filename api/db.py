@@ -1,4 +1,5 @@
 """SQLite access for the readings API and the reviewer."""
+import json
 import sqlite3
 from pathlib import Path
 
@@ -25,3 +26,28 @@ def readings_between(conn, device, start, end):
         query += " AND device = ?"
         values.append(device)
     return [dict(row) for row in conn.execute(query + " ORDER BY measured_at", values).fetchall()]
+
+
+REPORT_COLUMNS = ("device", "created_at", "window_start", "window_end", "severity", "flags", "headline",
+                  "summary", "source", "model", "duration_s", "flag_hash")
+
+
+def insert_report(conn, report):
+    """Stores one report; flags is a list and is saved as JSON text. Returns the new id."""
+    values = [json.dumps(report["flags"]) if column == "flags" else report[column] for column in REPORT_COLUMNS]
+    cursor = conn.execute(
+        f"INSERT INTO reports ({', '.join(REPORT_COLUMNS)}) VALUES ({', '.join('?' * len(REPORT_COLUMNS))})", values)
+    return cursor.lastrowid
+
+
+def list_reports(conn, device, since, until, limit):
+    """Reports newest first, with since inclusive and until exclusive (UTC text); flags parsed back to a list."""
+    conditions, values = [], []
+    for clause, value in (("device = ?", device), ("created_at >= ?", since), ("created_at < ?", until)):
+        if value is not None:
+            conditions.append(clause)
+            values.append(value)
+    where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
+    rows = conn.execute(f"SELECT * FROM reports{where} ORDER BY created_at DESC, id DESC LIMIT ?",
+                        (*values, limit)).fetchall()
+    return [{**dict(row), "flags": json.loads(row["flags"])} for row in rows]

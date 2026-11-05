@@ -143,3 +143,25 @@ def window_statistics(device: Optional[str] = None, window: Literal["24h", "7d",
         "flags": flags,
         "severity": llm.severity_for([flag["id"] for flag in flags]).lower(),
     }
+
+
+@app.get("/reports", dependencies=[Depends(require_token)])
+def list_reports(
+    device: Optional[str] = None,
+    since: Optional[AwareDatetime] = Query(default=None, description="Include reports at or after this time"),
+    until: Optional[AwareDatetime] = Query(default=None, description="Include reports before this time"),
+    limit: int = Query(default=100, ge=1, le=1000),
+):
+    """LLM reviewer reports, newest first."""
+    with connect() as conn:
+        return db.list_reports(conn, device, since and utc_text(since), until and utc_text(until), limit)
+
+
+@app.get("/reports/latest", dependencies=[Depends(require_token)])
+def latest_report(device: Optional[str] = None):
+    """The most recent report, optionally for one device."""
+    with connect() as conn:
+        reports = db.list_reports(conn, device, None, None, 1)
+    if not reports:
+        raise HTTPException(status_code=404, detail="No reports yet")
+    return reports[0]
