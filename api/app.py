@@ -2,14 +2,16 @@
 import os
 import secrets
 from contextlib import asynccontextmanager
-from datetime import timezone
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
 from pydantic import AwareDatetime, BaseModel, Field
 
 import db
+import llm
+import stats
 
 HERE = Path(__file__).parent
 DB_PATH = Path(os.environ.get("ENVMONITOR_DB", HERE / "data" / "readings.db"))
@@ -54,6 +56,11 @@ def connect():
     return db.connect(DB_PATH)
 
 
+def now():
+    """Current UTC time; tests replace it."""
+    return datetime.now(timezone.utc)
+
+
 def utc_text(moment):
     """Stored timestamps are UTC text so they sort and compare correctly."""
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -89,7 +96,7 @@ def list_readings(
     device: Optional[str] = None,
     since: Optional[AwareDatetime] = Query(default=None, description="Include readings at or after this time"),
     until: Optional[AwareDatetime] = Query(default=None, description="Include readings before this time"),
-    limit: int = Query(default=100, ge=1, le=1000),
+    limit: int = Query(default=100, ge=1, le=5000),
 ):
     """Readings matching the filters, newest first."""
     conditions, values = [], []
@@ -115,3 +122,24 @@ def latest_reading(device: Optional[str] = None):
     if not readings:
         raise HTTPException(status_code=404, detail="No readings yet")
     return readings[0]
+
+
+@app.get("/stats", dependencies=[Depends(require_token)])
+def window_statistics(device: Optional[str] = None, window: Literal["24h", "7d", "30d"] = "24h"):
+    """Statistics, flags and code-set severity for the readings in the last window."""
+    end = now()
+    start = end - stats.WINDOWS[window]
+    with connect() as conn:
+        rows = db.readings_between(conn, device, utc_text(start), utc_text(end))
+    thresholds = stats.load_thresholds(THRESHOLDS_PATH)  # read each time so edits apply at once
+    window_stats = stats.window_stats(rows)
+    flags = stats.find_flags(rows, window_stats, thresholds, end)
+    return {
+        "device": device,
+        "window": window,
+        "start": utc_text(start),
+        "end": utc_text(end),
+        "stats": window_stats,
+        "flags": flags,
+        "severity": llm.severity_for([flag["id"] for flag in flags]).lower(),
+    }
