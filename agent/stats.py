@@ -1,6 +1,8 @@
 """Window statistics and flags for EnvMonitor readings. Pure functions: no database or network."""
 import json
+import os
 import statistics
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -72,6 +74,20 @@ def load_thresholds(path):
     data = json.loads(Path(path).read_text())
     validate_thresholds(data)
     return data
+
+
+def save_thresholds(path, data):
+    """Validates, then replaces the file atomically so a reader never sees half a file."""
+    validate_thresholds(data)
+    path = Path(path)
+    handle, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w") as out:
+            json.dump(data, out, indent=2)
+        os.replace(temp, path)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
 
 
 def median_interval_s(rows):

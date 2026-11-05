@@ -4,7 +4,7 @@ import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
 from pydantic import AwareDatetime, BaseModel, Field
@@ -42,6 +42,27 @@ class Reading(BaseModel):
     ec: SensorValue = Field(default=None, allow_inf_nan=False)
     ec_adc: SensorValue = Field(default=None, allow_inf_nan=False)
     water_temp_f: SensorValue = Field(default=None, allow_inf_nan=False)
+
+
+Range = Annotated[list[float], Field(min_length=2, max_length=2)]
+Positive = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+
+
+class MetricLimits(BaseModel):
+    valid: Range
+    target: Range
+    drift_per_hour: Positive
+    noisy_std: Positive
+
+
+class Thresholds(BaseModel):
+    """Ranges and flag limits. target must sit inside valid; stats.validate_thresholds checks that."""
+    ph: MetricLimits
+    ec: MetricLimits
+    temp: MetricLimits
+    stuck_min_count: int = Field(ge=2)
+    silent_intervals: int = Field(ge=1)
+    default_interval_s: Positive
 
 
 def require_token(authorization: Optional[str] = Header(default=None)):
@@ -165,3 +186,20 @@ def latest_report(device: Optional[str] = None):
     if not reports:
         raise HTTPException(status_code=404, detail="No reports yet")
     return reports[0]
+
+
+@app.get("/thresholds", dependencies=[Depends(require_token)])
+def get_thresholds():
+    """The ranges and flag limits the flags use."""
+    return stats.load_thresholds(THRESHOLDS_PATH)
+
+
+@app.put("/thresholds", dependencies=[Depends(require_token)])
+def put_thresholds(thresholds: Thresholds):
+    """Replaces the ranges. They apply to the next /stats request and the next review."""
+    data = thresholds.model_dump()
+    try:
+        stats.save_thresholds(THRESHOLDS_PATH, data)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+    return data
