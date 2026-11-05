@@ -7,11 +7,11 @@ Code that runs on the Raspberry Pi (`llamapi`, 192.168.1.50) for [EnvMonitor](ht
 | Path | What it is |
 |---|---|
 | `api/app.py` | FastAPI app that stores readings in SQLite |
-| `api/schema.sql` | The `readings` table |
+| `api/db.py` | SQLite connection and schema setup, run at API start |
+| `api/schema.sql` | The `readings` and `reports` tables |
 | `api/requirements.txt` | Python packages for the API |
 | `systemd/envmonitor-api.service` | systemd user service that runs the API on port 8000 |
 | `agent/llm.py` | Turns trend flags into a short report. Code sets severity, and the model only writes the headline and summary |
-| `agent/selftest.py` | Offline checks for `llm.py`, no model needed |
 | `agent/bench_new.py` | Times `llm.py` against the live Ollama server |
 
 The trend agent isn't finished: the statistics and flag code and its scheduler are still to be written.
@@ -58,12 +58,18 @@ Linger keeps the service running after you log out and starts it at boot.
 
 `api_token` and `data/` are never committed. Give the same token to the device through its `/apiconfig` page.
 
-## Agent checks
+## Tests
+
+The tests run on any computer and need no Pi, model or token:
 
 ```bash
-cd agent
-python3 selftest.py
-python3 bench_new.py
+python -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest
 ```
 
-`bench_new.py` calls the model at `OLLAMA_URL` in `llm.py`, and each run takes about a minute on the Pi.
+On Windows the venv's programs are in `.venv\Scripts\`.
+
+To time `llm.py` against the live model, run `python3 bench_new.py` from `agent/`.
+
+That benchmark calls the model at `OLLAMA_URL` in `llm.py`, and each run takes about a minute on the Pi.

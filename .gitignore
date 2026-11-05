@@ -10,3 +10,6 @@ agent/state*.json
 .venv/
 __pycache__/
 *.pyc
+
+# Local settings on the Pi
+thresholds.json

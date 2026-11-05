@@ -4,10 +4,13 @@ import sys
 
 import llm
 
-LIVE_URL = llm.OLLAMA_URL
-from selftest import FACTS, FLAGS  # runs the offline self-test, which points llm at a dead address
-
-llm.OLLAMA_URL = LIVE_URL
+FLAGS = ["ph_out_of_range", "ph_noisy"]
+FACTS = [
+    "pH sensor fault: pH read 15.5-15.7 in all 138 readings; valid range is 0-14.",
+    "pH readings are noisy: samples fall from 831 to 249 within one reading.",
+    "Water temperature normal: 73.5-75.0 F.",
+    "EC steady: 243-264 uS/cm.",
+]
 
 results = []
 for model in ["qwen2.5:1.5b", "gemma3:1b"]:

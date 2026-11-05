@@ -1,6 +1,7 @@
 """EnvMonitor readings API: stores readings sent by EnvMonitor devices."""
+import os
 import secrets
-import sqlite3
+from contextlib import asynccontextmanager
 from datetime import timezone
 from pathlib import Path
 from typing import Optional
@@ -8,10 +9,22 @@ from typing import Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
 from pydantic import AwareDatetime, BaseModel, Field
 
-DB_PATH = Path(__file__).parent / "data" / "readings.db"
-API_TOKEN = (Path(__file__).parent / "api_token").read_text().strip()
+import db
 
-app = FastAPI(title="EnvMonitor readings API")
+HERE = Path(__file__).parent
+DB_PATH = Path(os.environ.get("ENVMONITOR_DB", HERE / "data" / "readings.db"))
+TOKEN_FILE = Path(os.environ.get("ENVMONITOR_TOKEN_FILE", HERE / "api_token"))
+THRESHOLDS_PATH = Path(os.environ.get("ENVMONITOR_THRESHOLDS", HERE / "thresholds.json"))
+API_TOKEN = TOKEN_FILE.read_text().strip()
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    db.init_db(DB_PATH)
+    yield
+
+
+app = FastAPI(title="EnvMonitor readings API", lifespan=lifespan)
 
 # Sensor values are optional so a reading with a failed sensor is still stored.
 # Ranges are not enforced: out-of-range values like pH 15.6 are evidence of a fault.
@@ -38,9 +51,7 @@ def require_token(authorization: Optional[str] = Header(default=None)):
 
 
 def connect():
-    db = sqlite3.connect(DB_PATH)
-    db.row_factory = sqlite3.Row
-    return db
+    return db.connect(DB_PATH)
 
 
 def utc_text(moment):
@@ -51,16 +62,16 @@ def utc_text(moment):
 @app.get("/health")
 def health():
     """Confirms the API is up and the database is readable. Needs no token."""
-    with connect() as db:
-        count = db.execute("SELECT COUNT(*) FROM readings").fetchone()[0]
+    with connect() as conn:
+        count = conn.execute("SELECT COUNT(*) FROM readings").fetchone()[0]
     return {"status": "ok", "readings": count}
 
 
 @app.post("/readings", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_token)])
 def add_reading(reading: Reading, response: Response):
     """Stores one reading. Resending the same device and measured_at is ignored."""
-    with connect() as db:
-        cursor = db.execute(
+    with connect() as conn:
+        cursor = conn.execute(
             "INSERT OR IGNORE INTO readings"
             " (device, measured_at, ph, ph_uncertainty, ph_adc, ec, ec_adc, water_temp_f)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -92,8 +103,8 @@ def list_readings(
         conditions.append("measured_at < ?")
         values.append(utc_text(until))
     where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
-    with connect() as db:
-        rows = db.execute(f"SELECT * FROM readings{where} ORDER BY measured_at DESC LIMIT ?", (*values, limit)).fetchall()
+    with connect() as conn:
+        rows = conn.execute(f"SELECT * FROM readings{where} ORDER BY measured_at DESC LIMIT ?", (*values, limit)).fetchall()
     return [dict(row) for row in rows]
 
 
