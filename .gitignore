@@ -1,0 +1,12 @@
+# Secrets and data stay on the Pi
+api_token
+*.db
+*.db-shm
+*.db-wal
+data/
+agent/state*.json
+*_results.json
+
+.venv/
+__pycache__/
+*.pyc

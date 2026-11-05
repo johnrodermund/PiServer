@@ -1,0 +1,106 @@
+"""EnvMonitor readings API: stores readings sent by EnvMonitor devices."""
+import secrets
+import sqlite3
+from datetime import timezone
+from pathlib import Path
+from typing import Optional
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
+from pydantic import AwareDatetime, BaseModel, Field
+
+DB_PATH = Path(__file__).parent / "data" / "readings.db"
+API_TOKEN = (Path(__file__).parent / "api_token").read_text().strip()
+
+app = FastAPI(title="EnvMonitor readings API")
+
+# Sensor values are optional so a reading with a failed sensor is still stored.
+# Ranges are not enforced: out-of-range values like pH 15.6 are evidence of a fault.
+SensorValue = Optional[float]
+
+
+class Reading(BaseModel):
+    device: str = Field(min_length=1, max_length=64, examples=["envmonitor-1"])
+    measured_at: AwareDatetime = Field(examples=["2026-11-04T18:00:00-05:00"])
+    ph: SensorValue = Field(default=None, allow_inf_nan=False)
+    ph_uncertainty: SensorValue = Field(default=None, allow_inf_nan=False)
+    ph_adc: SensorValue = Field(default=None, allow_inf_nan=False)
+    ec: SensorValue = Field(default=None, allow_inf_nan=False)
+    ec_adc: SensorValue = Field(default=None, allow_inf_nan=False)
+    water_temp_f: SensorValue = Field(default=None, allow_inf_nan=False)
+
+
+def require_token(authorization: Optional[str] = Header(default=None)):
+    """Every endpoint except /health needs: Authorization: Bearer <token from api_token>."""
+    supplied = authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
+    if not secrets.compare_digest(supplied.encode(), API_TOKEN.encode()):
+        raise HTTPException(status_code=401, detail="Missing or wrong API token",
+                            headers={"WWW-Authenticate": "Bearer"})
+
+
+def connect():
+    db = sqlite3.connect(DB_PATH)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def utc_text(moment):
+    """Stored timestamps are UTC text so they sort and compare correctly."""
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@app.get("/health")
+def health():
+    """Confirms the API is up and the database is readable. Needs no token."""
+    with connect() as db:
+        count = db.execute("SELECT COUNT(*) FROM readings").fetchone()[0]
+    return {"status": "ok", "readings": count}
+
+
+@app.post("/readings", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_token)])
+def add_reading(reading: Reading, response: Response):
+    """Stores one reading. Resending the same device and measured_at is ignored."""
+    with connect() as db:
+        cursor = db.execute(
+            "INSERT OR IGNORE INTO readings"
+            " (device, measured_at, ph, ph_uncertainty, ph_adc, ec, ec_adc, water_temp_f)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (reading.device, utc_text(reading.measured_at), reading.ph, reading.ph_uncertainty,
+             reading.ph_adc, reading.ec, reading.ec_adc, reading.water_temp_f),
+        )
+    if cursor.rowcount == 0:
+        response.status_code = status.HTTP_200_OK
+        return {"stored": False, "reason": "duplicate"}
+    return {"stored": True, "id": cursor.lastrowid}
+
+
+@app.get("/readings", dependencies=[Depends(require_token)])
+def list_readings(
+    device: Optional[str] = None,
+    since: Optional[AwareDatetime] = Query(default=None, description="Include readings at or after this time"),
+    until: Optional[AwareDatetime] = Query(default=None, description="Include readings before this time"),
+    limit: int = Query(default=100, ge=1, le=1000),
+):
+    """Readings matching the filters, newest first."""
+    conditions, values = [], []
+    if device is not None:
+        conditions.append("device = ?")
+        values.append(device)
+    if since is not None:
+        conditions.append("measured_at >= ?")
+        values.append(utc_text(since))
+    if until is not None:
+        conditions.append("measured_at < ?")
+        values.append(utc_text(until))
+    where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
+    with connect() as db:
+        rows = db.execute(f"SELECT * FROM readings{where} ORDER BY measured_at DESC LIMIT ?", (*values, limit)).fetchall()
+    return [dict(row) for row in rows]
+
+
+@app.get("/readings/latest", dependencies=[Depends(require_token)])
+def latest_reading(device: Optional[str] = None):
+    """The most recent reading, optionally for one device."""
+    readings = list_readings(device=device, since=None, until=None, limit=1)
+    if not readings:
+        raise HTTPException(status_code=404, detail="No readings yet")
+    return readings[0]
