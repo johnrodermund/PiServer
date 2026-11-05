@@ -1,5 +1,6 @@
 """Window statistics and flags for EnvMonitor readings. Pure functions: no database or network."""
 import json
+import math
 import os
 import statistics
 import tempfile
@@ -58,11 +59,35 @@ LABELS = {"ph": ("pH", 2, ""), "ec": ("EC", 0, " uS/cm"), "temp": ("Water temper
 
 SEVERITY_RANK = {"OK": 0, "WATCH": 1, "ACT": 2}
 
+# Used when thresholds.json is missing or broken; matches thresholds.example.json (a test checks this)
+DEFAULT_THRESHOLDS = {
+    "ph": {"valid": [2, 10], "target": [5.5, 6.5], "drift_per_hour": 0.05, "noisy_std": 0.3},
+    "ec": {"valid": [0, 5000], "target": [200, 1000], "drift_per_hour": 10, "noisy_std": 50},
+    "temp": {"valid": [30, 99], "target": [60, 80], "drift_per_hour": 1.0, "noisy_std": 2.0},
+    "stuck_min_count": 6,
+    "silent_intervals": 3,
+    "default_interval_s": 600,
+}
+
 
 def validate_thresholds(data):
-    """Raises ValueError naming the metric when a range is reversed or target isn't inside valid."""
+    """Raises ValueError when a key is missing, a number isn't finite, a range is reversed, or target
+    isn't inside valid. The message names the metric."""
+    for key in ("stuck_min_count", "silent_intervals", "default_interval_s"):
+        if not is_number(data.get(key) if isinstance(data, dict) else None):
+            raise ValueError(f"{key} is missing or not a number")
     for metric in METRICS:
-        valid, target = data[metric]["valid"], data[metric]["target"]
+        limits = data.get(metric)
+        if not isinstance(limits, dict):
+            raise ValueError(f"{metric}: ranges are missing")
+        for key in ("valid", "target"):
+            pair = limits.get(key)
+            if not (isinstance(pair, list) and len(pair) == 2 and all(is_number(v) for v in pair)):
+                raise ValueError(f"{metric}: {key} must be two numbers")
+        for key in ("drift_per_hour", "noisy_std"):
+            if not is_number(limits.get(key)):
+                raise ValueError(f"{metric}: {key} is missing or not a number")
+        valid, target = limits["valid"], limits["target"]
         for name, (low, high) in (("valid", valid), ("target", target)):
             if low > high:
                 raise ValueError(f"{metric}: {name} low {low} is above high {high}")
@@ -70,10 +95,39 @@ def validate_thresholds(data):
             raise ValueError(f"{metric}: target {target[0]}-{target[1]} must sit inside valid {valid[0]}-{valid[1]}")
 
 
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def load_thresholds(path):
-    data = json.loads(Path(path).read_text())
+    """Reads and checks the ranges file; any problem is a ValueError with a short reason."""
+    try:
+        data = json.loads(Path(path).read_text())
+    except FileNotFoundError:
+        raise ValueError("the file is missing") from None
+    except json.JSONDecodeError:
+        raise ValueError("the file is not valid JSON") from None
     validate_thresholds(data)
     return data
+
+
+def effective_thresholds(path):
+    """The ranges to use and the problem with the file, if any. Falls back to DEFAULT_THRESHOLDS."""
+    try:
+        return load_thresholds(path), None
+    except ValueError as error:
+        return json.loads(json.dumps(DEFAULT_THRESHOLDS)), str(error)
+
+
+def evaluate(rows, thresholds_path, now):
+    """Thresholds in use, window statistics and flags, as the API and the reviewer both need them."""
+    thresholds, problem = effective_thresholds(thresholds_path)
+    window = window_stats(rows)
+    flags = find_flags(rows, window, thresholds, now)
+    if problem:
+        flags.insert(0, {"id": "thresholds_invalid", "evidence":
+                         f"Range settings can't be used ({problem}); using the built-in ranges."})
+    return thresholds, window, flags
 
 
 def save_thresholds(path, data):
@@ -134,13 +188,21 @@ def metric_flags(prefix, column, rows, s, limits, stuck_min_count):
         direction = "up" if slope > 0 else "down"
         flags.append({"id": f"{prefix}_drift", "evidence":
                       f"{name} drifting {direction}: {slope:+.{decimals}f}{unit} per hour over {s['count']} readings."})
-    if s["std"] > limits["noisy_std"]:
+    jitter = reading_to_reading_noise([row[column] for row in rows if row.get(column) is not None])
+    if jitter > limits["noisy_std"]:
         flags.append({"id": f"{prefix}_noisy", "evidence":
-                      f"{name} noisy: standard deviation {n(s['std'])}{unit} over {s['count']} readings."})
+                      f"{name} noisy: readings jump by {n(jitter)}{unit} from one to the next, over {s['count']} readings."})
     if s["count"] >= stuck_min_count and s["max"] == s["min"]:
         flags.append({"id": f"{prefix}_stuck", "evidence":
                       f"{name} stuck: {s['count']} readings all {n(s['latest'])}{unit}."})
     return flags
+
+
+def reading_to_reading_noise(values):
+    """Noise from consecutive differences (std of the differences / sqrt 2), so a trend or a single
+    step, like a reservoir top-up, doesn't count as noise. 0 with fewer than 3 values."""
+    diffs = [b - a for a, b in zip(values, values[1:])]
+    return statistics.pstdev(diffs) / math.sqrt(2) if len(diffs) >= 2 else 0.0
 
 
 def silent_flag(rows, thresholds, now):

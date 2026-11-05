@@ -28,8 +28,7 @@ def run(db_path, thresholds_path, state_path, device, now, review=llm.review):
     start = now - WINDOW
     with db.connect(db_path) as conn:
         rows = db.readings_between(conn, device, utc_text(start), utc_text(now))
-    window_stats = stats.window_stats(rows)
-    flags = stats.find_flags(rows, window_stats, stats.load_thresholds(thresholds_path), now)
+    _, window_stats, flags = stats.evaluate(rows, thresholds_path, now)
     flag_ids = [flag["id"] for flag in flags]
     if not llm.should_call_model(flag_ids, state_path, now=now.timestamp()):
         return None

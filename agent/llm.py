@@ -38,6 +38,7 @@ FLAG_TABLE = {
     "temp_noisy": ("WATCH", "Unstable temperature signal; check the DS18B20 wiring."),
     "temp_stuck": ("WATCH", "Water temperature has not changed at all; check the DS18B20 wiring."),
     "device_silent": ("WATCH", "Readings stopped arriving; check the monitor's power and Wi-Fi."),
+    "thresholds_invalid": ("WATCH", "The range settings file is damaged; save the ranges again from the app."),
 }
 
 SYSTEM_PROMPT = (

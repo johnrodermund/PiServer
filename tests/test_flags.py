@@ -105,3 +105,35 @@ def test_every_flag_id_is_in_flag_table():
         for kind in ("out_of_range", "off_target", "drift", "noisy", "stuck"):
             assert f"{m}_{kind}" in llm.FLAG_TABLE
     assert "device_silent" in llm.FLAG_TABLE
+
+
+def test_reservoir_step_change_is_not_noise():
+    flags = ids(rows(ec=[400] * 72 + [900] * 72))
+    assert "ec_noisy" not in flags
+
+
+def test_daily_temperature_swing_is_not_noise():
+    import math
+    swing = [round(70 + 3 * math.sin(2 * math.pi * i / 144), 1) for i in range(1008)]  # 7 days, +-3 F a day
+    assert "temp_noisy" not in ids(rows(water_temp_f=swing))
+
+
+def test_example_file_matches_built_in_defaults():
+    from stats import DEFAULT_THRESHOLDS
+    assert T == DEFAULT_THRESHOLDS
+
+
+@pytest.mark.parametrize("content", ["{bad", '{"ph": {}}', ""])
+def test_broken_thresholds_fall_back_to_defaults_with_a_flag(tmp_path, content):
+    from stats import DEFAULT_THRESHOLDS, evaluate
+    (tmp_path / "t.json").write_text(content)
+    r = ending(rows(ph=[6.2, 6.2, 6.2]))
+    thresholds, window, flags = evaluate(r, tmp_path / "t.json", NOW)
+    assert thresholds == DEFAULT_THRESHOLDS and [f["id"] for f in flags] == ["thresholds_invalid"]
+    assert "thresholds_invalid" in llm.FLAG_TABLE
+
+
+def test_missing_thresholds_file_falls_back(tmp_path):
+    from stats import evaluate
+    _, _, flags = evaluate([], tmp_path / "absent.json", NOW)
+    assert {f["id"] for f in flags} == {"thresholds_invalid", "device_silent"}

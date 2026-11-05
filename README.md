@@ -64,7 +64,7 @@ loginctl enable-linger pi
 
 Linger keeps the service running after you log out and starts it at boot.
 
-`api_token`, `thresholds.json` and `data/` are never committed. Change the ranges with `PUT /thresholds` (or by editing `thresholds.json`); they apply straight away, with no restart. Give the same token to the device through its `/apiconfig` page.
+`api_token`, `thresholds.json` and `data/` are never committed. Change the ranges with `PUT /thresholds`; they apply straight away, with no restart. If `thresholds.json` is missing or broken (for example after a hand edit), the API and the reviewer use the built-in ranges and raise a `thresholds_invalid` flag until a PUT saves good ones. Give the same token to the device through its `/apiconfig` page.
 
 ## Tests
 

@@ -44,7 +44,7 @@ class Reading(BaseModel):
     water_temp_f: SensorValue = Field(default=None, allow_inf_nan=False)
 
 
-Range = Annotated[list[float], Field(min_length=2, max_length=2)]
+Range = Annotated[list[float], Field(min_length=2, max_length=2)]  # NaN is rejected by stats.validate_thresholds
 Positive = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 
 
@@ -152,9 +152,7 @@ def window_statistics(device: Optional[str] = None, window: Literal["24h", "7d",
     start = end - stats.WINDOWS[window]
     with connect() as conn:
         rows = db.readings_between(conn, device, utc_text(start), utc_text(end))
-    thresholds = stats.load_thresholds(THRESHOLDS_PATH)  # read each time so edits apply at once
-    window_stats = stats.window_stats(rows)
-    flags = stats.find_flags(rows, window_stats, thresholds, end)
+    _, window_stats, flags = stats.evaluate(rows, THRESHOLDS_PATH, end)  # read each time so edits apply at once
     return {
         "device": device,
         "window": window,
@@ -190,8 +188,8 @@ def latest_report(device: Optional[str] = None):
 
 @app.get("/thresholds", dependencies=[Depends(require_token)])
 def get_thresholds():
-    """The ranges and flag limits the flags use."""
-    return stats.load_thresholds(THRESHOLDS_PATH)
+    """The ranges and flag limits in use: the built-in ones if the file is missing or broken."""
+    return stats.effective_thresholds(THRESHOLDS_PATH)[0]
 
 
 @app.put("/thresholds", dependencies=[Depends(require_token)])

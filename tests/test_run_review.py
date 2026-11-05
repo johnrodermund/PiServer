@@ -105,3 +105,12 @@ def test_main_exits_0_with_a_template_report(paths, monkeypatch):
     add_readings(paths["db_path"], [15.6] * 3, last_minutes_ago=0)
     assert run_review.main() == 0
     assert stored(paths["db_path"])[0]["source"] == "template"
+
+
+def test_broken_thresholds_still_store_a_report(paths, tmp_path):
+    broken = tmp_path / "broken.json"
+    broken.write_text("{bad")
+    add_readings(paths["db_path"], [6.2] * 3)
+    run_review.run(device="envmonitor-1", now=NOW, review=FakeReview(),
+                   db_path=paths["db_path"], thresholds_path=broken, state_path=paths["state_path"])
+    assert [f["id"] for f in stored(paths["db_path"])[0]["flags"]] == ["thresholds_invalid"]
