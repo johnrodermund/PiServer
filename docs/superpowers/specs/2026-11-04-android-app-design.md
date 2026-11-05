@@ -11,7 +11,8 @@ An Android app that shows EnvMonitor readings from the Pi, with the breakdown th
 | Question | Decision |
 |---|---|
 | Where the app works | Home Wi-Fi now. The server address is a setting, so a VPN address (for example Tailscale) can replace it later with no app change. |
-| View or control | View only now. Commands come later, and they go through the Pi, never from the app straight to the ESP32. |
+| View or control | View only now, except that the app can edit the alert ranges stored on the Pi. Device commands come later, and they go through the Pi, never from the app straight to the ESP32. |
+| Ranges | Ideal (target) ranges are pH 5.5–6.5, EC 200–1000 uS/cm and temperature 60–80 F. Sensor-fault (valid) ranges are pH 2–10, EC 0–5000 uS/cm and temperature 30–99 F. Both can be changed from the app. |
 | Alerts | Local background checks while the phone can reach the Pi. Push alerts come later, with the VPN, using the same severities. |
 | Approach | Native Kotlin app as a thin client. The Pi computes all statistics, flags and reports. |
 | LLM reports | Stored on the Pi in a `reports` table, one row per review, and drawn as chart markers. |
@@ -54,7 +55,7 @@ Severity is always set by code (`llm.severity_for`). The model only writes `head
 
 Statistics are computed on request and never stored. At one reading per 10 minutes, 30 days is about 4,300 rows.
 
-Normal ranges for flags come from `thresholds.json` on the Pi. It isn't committed if it holds site-specific values; `thresholds.example.json` is committed. The user supplies the real ranges (pH, EC and temperature for this water) before the flags code is written.
+Ranges for flags come from `thresholds.json` on the Pi, which isn't committed. `thresholds.example.json` is committed and holds the starting ranges from the Decisions table. For each metric there's a `target` range (outside it is `watch`) and a `valid` range (outside it is a sensor fault, `act`). `target` must sit inside `valid`. The file is read on every use, so a change takes effect at once, with no restart.
 
 Flags include at least:
 - each metric out of its range;
@@ -72,6 +73,8 @@ All of these need the bearer token, like the existing ones.
 | `GET /reports?device=&since=&until=&limit=` | Reports, newest first. `since` is inclusive and `until` exclusive, like `/readings`. `limit` is 1–1000, default 100 |
 | `GET /reports/latest?device=` | The newest report, or 404 |
 | `GET /readings` | Unchanged, except the `limit` cap rises from 1000 to 5000 so a 30-day chart is one request |
+| `GET /thresholds` | The current ranges and flag limits |
+| `PUT /thresholds` | Replaces them. The whole object is validated (including target inside valid) and written atomically. Returns 422, leaving the file unchanged, if it's invalid |
 
 `flags` is returned as parsed JSON, not as a string.
 
@@ -123,6 +126,7 @@ Files added under `systemd/`:
    - Token.
    - Device name, default `envmonitor-1`.
    - Alerts on/off.
+   - **Ranges:** ideal low and high for pH, EC and temperature, with the sensor-fault limits in a collapsed "Sensor fault limits" section. Save sends `PUT /thresholds`, and a 422 shows the server's message next to the field.
    - "Test connection": calls `/health`, then `/reports/latest`, so a wrong token shows up immediately.
 
 ### Refresh

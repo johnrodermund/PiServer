@@ -26,7 +26,7 @@
   - `/reports` limit: 1–1000, default 100.
 - **`since` and `until`:** `since` is inclusive and `until` exclusive.
 - **Repo hygiene:** never commit `api_token`, the database, `data/` or `thresholds.json`. Commit `thresholds.example.json`.
-- **Changing the Pi:** ask the user before any change on the Pi (global CLAUDE.md). Task 7 is the only task that touches it.
+- **Changing the Pi:** ask the user before any change on the Pi (global CLAUDE.md). Task 8 is the only task that touches it.
 - **Commits:** use the repo identity `johnrodermund <350496271+johnrodermund@users.noreply.github.com>`, and end the message with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Review Focus
@@ -35,7 +35,7 @@
 2. **Fewer than 2 readings in a window.** Count 1 gives std `0.0` and slope `null`. Count 0 gives `null` for the metric. Test in Task 2.
 3. **An empty database or a long gap.** `/stats` returns 200. `device_silent` fires using the default 600 s interval when no interval can be measured. Test in Task 3.
 4. **`since` or `until` with a non-UTC offset** on `/reports`. It's converted to UTC before comparing. Test in Task 5.
-5. **Ollama unreachable while the timer runs.** A template report is stored and the run exits 0, so the timer doesn't go into a failed state. Test in Task 6.
+5. **Ollama unreachable while the timer runs.** A template report is stored and the run exits 0, so the timer doesn't go into a failed state. Test in Task 7.
 
 ---
 
@@ -148,17 +148,18 @@
 **Interfaces:**
 - Consumes: `metric_stats`, `window_stats`, `METRICS` and `parse_utc` from Task 2.
 - Produces:
-  - `load_thresholds(path: Path) -> dict`: raises `ValueError`, naming the metric, if any `target` isn't inside its `valid` range, or if a range's low end is above its high end.
+  - `validate_thresholds(data: dict) -> None`: raises `ValueError`, naming the metric, if any `target` isn't inside its `valid` range, or if a range's low end is above its high end.
+  - `load_thresholds(path: Path) -> dict`: reads the file and calls `validate_thresholds`.
   - `median_interval_s(rows: list[dict]) -> float | None`: the median gap between consecutive `measured_at` values, or `None` with fewer than 2 rows.
   - `find_flags(rows: list[dict], stats: dict, thresholds: dict, now: datetime) -> list[dict]`: each item is `{"id": str, "evidence": str}`, ordered by `FLAG_TABLE` severity (highest first), then by id.
   - `facts_for(stats: dict, flags: list[dict]) -> list[str]`: the evidence strings, then one "normal" line for each metric with no flag.
 
-**`thresholds.example.json`** uses the user's target ranges (given 2026-11-04: pH 2–10, EC 0–5000 uS/cm, temperature 30–99 F). The Pi's `thresholds.json` starts as a copy. The `valid` ranges are sensor-fault limits and must contain `target`:
+**`thresholds.example.json`** uses the user's ranges (given 2026-11-04): `target` is the ideal range and `valid` is the sensor-fault limit. The Pi's `thresholds.json` starts as a copy, and the app edits it later through Task 6.
 ```json
 {
-  "ph":   {"valid": [0, 14],    "target": [2, 10],   "drift_per_hour": 0.05, "noisy_std": 0.3},
-  "ec":   {"valid": [0, 10000], "target": [0, 5000], "drift_per_hour": 10,   "noisy_std": 50},
-  "temp": {"valid": [20, 120],  "target": [30, 99],  "drift_per_hour": 1.0,  "noisy_std": 2.0},
+  "ph":   {"valid": [2, 10],   "target": [5.5, 6.5], "drift_per_hour": 0.05, "noisy_std": 0.3},
+  "ec":   {"valid": [0, 5000], "target": [200, 1000], "drift_per_hour": 10,   "noisy_std": 50},
+  "temp": {"valid": [30, 99],  "target": [60, 80],   "drift_per_hour": 1.0,  "noisy_std": 2.0},
   "stuck_min_count": 6,
   "silent_intervals": 3,
   "default_interval_s": 600
@@ -192,7 +193,7 @@ The normal line is `{Name} normal: {min}-{max} {unit}.`
 
   def test_evidence_numbers_are_formatted_per_metric():
       ev = evidence(rows(ph=[15.5, 15.6, 15.7]), "ph_out_of_range")
-      assert ev == "pH sensor fault: read 15.50-15.70, 3 of 3 readings outside the valid range 0.00-14.00."
+      assert ev == "pH sensor fault: read 15.50-15.70, 3 of 3 readings outside the valid range 2.00-10.00."
 
   def test_target_outside_valid_is_rejected(tmp_path):
       bad = json.loads(EXAMPLE.read_text()); bad["temp"]["target"] = [10, 99]
@@ -201,7 +202,7 @@ The normal line is `{Name} normal: {min}-{max} {unit}.`
           load_thresholds(tmp_path / "t.json")
 
   def test_off_target_drift_noisy_stuck():
-      assert "ph_off_target" in ids(rows(ph=[10.5] * 3))
+      assert "ph_off_target" in ids(rows(ph=[7.0] * 3))
       assert "ec_drift" in ids(rows(ec=[200, 300, 400]))          # +600 uS/cm per hour
       assert "temp_noisy" in ids(rows(water_temp_f=[60, 75, 90, 60, 75, 90]))
       assert "ph_stuck" in ids(rows(ph=[6.2] * 6))
@@ -320,7 +321,55 @@ The normal line is `{Name} normal: {min}-{max} {unit}.`
 - [ ] **Step 4: Run `python -m pytest -q`.** Expected: all tests pass.
 - [ ] **Step 5: Commit** with the message "Store reports and serve /reports".
 
-### Task 6: Reviewer runner and systemd timer
+### Task 6: Range settings endpoints
+
+**Files:**
+- Modify: `agent/stats.py`, `api/app.py`
+- Create: `tests/test_api_thresholds.py`
+
+**Interfaces:**
+- Consumes: `stats.validate_thresholds`, `stats.load_thresholds` (Task 3), `app.THRESHOLDS_PATH` (Task 1).
+- Produces:
+  - `stats.save_thresholds(path: Path, data: dict) -> None`: validates, then writes atomically (a temp file in the same folder, then `os.replace`).
+  - `GET /thresholds`: the file's contents.
+  - `PUT /thresholds`: the body is the whole object. Pydantic models check the shape:
+    - each range is 2 numbers;
+    - `drift_per_hour` and `noisy_std` are > 0;
+    - `stuck_min_count` is ≥ 2;
+    - `silent_intervals` is ≥ 1;
+    - `default_interval_s` is > 0.
+
+    A `ValueError` from `validate_thresholds` becomes 422, with its message in `detail`. On success it returns the saved object.
+
+  Both endpoints need the token.
+
+- [ ] **Step 1: Write the failing tests.**
+  ```python
+  def test_get_returns_current_ranges(client, auth):
+      assert client.get("/thresholds", headers=auth).json()["ph"]["target"] == [5.5, 6.5]
+
+  def test_put_saves_and_stats_use_it_at_once(client, auth, ...):
+      # reading ph 6.4 -> /stats has no ph_off_target; PUT ph target [5.5, 6.0]; /stats now flags ph_off_target
+      # GET /thresholds returns [5.5, 6.0]
+
+  def test_target_outside_valid_is_422_and_file_unchanged(client, auth):
+      body = client.get("/thresholds", headers=auth).json(); body["ph"]["target"] = [1, 6.5]
+      r = client.put("/thresholds", json=body, headers=auth)
+      assert r.status_code == 422 and "ph" in str(r.json()["detail"])
+      assert client.get("/thresholds", headers=auth).json()["ph"]["target"] == [5.5, 6.5]
+
+  def test_missing_field_is_422(client, auth): ...
+
+  def test_thresholds_need_token(client):
+      assert client.get("/thresholds").status_code == 401 and client.put("/thresholds", json={}).status_code == 401
+  ```
+  The `client` fixture copies `thresholds.example.json` into the test's temporary folder for each test, so a PUT never touches the repo file.
+- [ ] **Step 2: Run `python -m pytest tests/test_api_thresholds.py -q`.** Expected: these tests fail.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run `python -m pytest -q`.** Expected: all tests pass.
+- [ ] **Step 5: Commit** with the message "Add range settings endpoints".
+
+### Task 7: Reviewer runner and systemd timer
 
 **Files:**
 - Create: `agent/run_review.py`, `tests/test_run_review.py`, `systemd/envmonitor-review.service`, `systemd/envmonitor-review.timer`
@@ -366,7 +415,7 @@ The normal line is `{Name} normal: {min}-{max} {unit}.`
   - Remove the "trend agent isn't finished" line.
 - [ ] **Step 6: Commit** with the message "Add the reviewer runner and its systemd timer".
 
-### Task 7: Deploy to the Pi and verify (needs the user)
+### Task 8: Deploy to the Pi and verify (needs the user)
 
 Ask the user before each change on the Pi. The target ranges are already in `thresholds.example.json`. Confirm them with the user before Step 2.
 
