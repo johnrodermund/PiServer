@@ -1,0 +1,8 @@
+[Unit]
+Description=EnvMonitor reading review (flags plus LLM report)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/envmonitor-api
+ExecStart=%h/envmonitor-api/.venv/bin/python run_review.py
+NoNewPrivileges=true
