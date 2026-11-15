@@ -51,3 +51,50 @@ def list_reports(conn, device, since, until, limit):
     rows = conn.execute(f"SELECT * FROM reports{where} ORDER BY created_at DESC, id DESC LIMIT ?",
                         (*values, limit)).fetchall()
     return [{**dict(row), "flags": json.loads(row["flags"])} for row in rows]
+
+
+EVENT_COLUMNS = ("uid", "device", "occurred_at", "origin_at", "kind", "detail", "source", "status",
+                 "ec_before", "ec_after", "ph_before", "ph_after", "note", "updated_at")
+BACKFILL_PREFIX = "pi-backfill:"
+
+
+def upsert_event(conn, event):
+    """Stores a synced event; the newest updated_at wins and deleted=True removes the row.
+    Returns "created", "stored", "stale" (a newer version is already stored), "deleted" or "absent"."""
+    existing = conn.execute("SELECT updated_at FROM events WHERE uid = ?", (event["uid"],)).fetchone()
+    if existing is not None and existing["updated_at"] > event["updated_at"]:
+        return "stale"
+    if event.get("deleted"):
+        if existing is None:
+            return "absent"
+        conn.execute("DELETE FROM events WHERE uid = ?", (event["uid"],))
+        return "deleted"
+    values = [event.get(column) for column in EVENT_COLUMNS]
+    if existing is None:
+        conn.execute(f"INSERT INTO events ({', '.join(EVENT_COLUMNS)}) "
+                     f"VALUES ({', '.join('?' * len(EVENT_COLUMNS))})", values)
+        return "created"
+    assignments = ", ".join(f"{column} = ?" for column in EVENT_COLUMNS[1:])
+    conn.execute(f"UPDATE events SET {assignments} WHERE uid = ?", (*values[1:], event["uid"]))
+    return "stored"
+
+
+def list_events(conn, device, since, limit, include_rejected):
+    """Events newest first with occurred_at >= since (UTC text); all devices when device is None.
+    A backfilled event is left out when a device event of the same kind sits within 2 hours of it."""
+    conditions, values = ["e.occurred_at >= ?"], [since]
+    if device is not None:
+        conditions.append("e.device = ?")
+        values.append(device)
+    if not include_rejected:
+        conditions.append("e.status != 'rejected'")
+    shadowed = (
+        "e.uid LIKE 'pi-backfill:%' AND EXISTS (SELECT 1 FROM events d WHERE d.kind = e.kind"
+        " AND d.uid NOT LIKE 'pi-backfill:%'"
+        " AND abs(julianday(d.occurred_at) - julianday(e.occurred_at)) <= 2.0 / 24)"
+    )
+    conditions.append(f"NOT ({shadowed})")
+    columns = ", ".join(f"e.{column}" for column in EVENT_COLUMNS)
+    rows = conn.execute(f"SELECT {columns} FROM events e WHERE {' AND '.join(conditions)}"
+                        " ORDER BY e.occurred_at DESC, e.id DESC LIMIT ?", (*values, limit)).fetchall()
+    return [dict(row) for row in rows]
