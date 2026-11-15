@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS events (
   ph_before   REAL,
   ph_after    REAL,
   note        TEXT,
+  deleted     INTEGER NOT NULL DEFAULT 0,  -- a tombstone: hidden, but it stops late older versions coming back
   updated_at  TEXT NOT NULL,         -- device clock, UTC; the newest version wins
   received_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );

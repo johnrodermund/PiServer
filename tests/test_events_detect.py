@@ -78,3 +78,23 @@ def test_backfill_twice_stores_once(tmp_path):
     with db.connect(path) as conn:
         [e] = db.list_events(conn, None, "2026-11-01T00:00:00Z", 10, True)
     assert e["source"] == "detected" and e["status"] == "suggested" and e["device"] == "envmonitor-1"
+
+
+def test_backfill_rerun_after_new_readings_stores_once(tmp_path):
+    import backfill_events
+    import db
+    path = tmp_path / "readings.db"
+    db.init_db(path)
+    all_rows = rows(ec=[250] * 12 + [244] * 12, ph=[5.6] * 24)
+
+    def add(subset):
+        with db.connect(path) as conn:
+            for row in subset:
+                conn.execute("INSERT INTO readings (device, measured_at, ec, ph) VALUES ('envmonitor-1', ?, ?, ?)",
+                             (row["measured_at"], row["ec"], row["ph"]))
+    add(all_rows[:16])  # only 4 readings after the step so far
+    backfill_events.backfill(path, "envmonitor-1", 3.0, "2026-11-16T00:00:00Z")
+    add(all_rows[16:])
+    backfill_events.backfill(path, "envmonitor-1", 3.0, "2026-11-16T01:00:00Z")
+    with db.connect(path) as conn:
+        assert len(db.list_events(conn, None, "2026-11-01T00:00:00Z", 10, True)) == 1

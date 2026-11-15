@@ -16,14 +16,20 @@ HERE = Path(__file__).parent
 
 
 def backfill(db_path, device, min_drop, now_text):
-    """Stores new backfilled top-ups for device and returns them; existing uids are never overwritten."""
+    """Stores new backfilled top-ups for device and returns them. A top-up within 2 hours of one already
+    backfilled is skipped, so reruns never duplicate or overwrite."""
     db.init_db(db_path)
     with db.connect(db_path) as conn:
         rows = db.readings_between(conn, device, "0000", "9999")
         added = []
         for event in events.detect(rows, topup_min_drop=min_drop):
             uid = db.BACKFILL_PREFIX + event["origin_at"]
-            if conn.execute("SELECT 1 FROM events WHERE uid = ?", (uid,)).fetchone():
+            # A rerun can see the same step from a slightly different window once more readings arrive
+            nearby = conn.execute(
+                "SELECT 1 FROM events WHERE device = ? AND kind = ? AND uid LIKE 'pi-backfill:%'"
+                " AND abs(julianday(origin_at) - julianday(?)) <= 2.0 / 24",
+                (device, event["kind"], event["origin_at"])).fetchone()
+            if nearby:
                 continue
             record = {**event, "uid": uid, "device": device, "source": "detected", "status": "suggested",
                       "note": None, "updated_at": now_text}

@@ -56,8 +56,11 @@ def test_upsert_ignores_older(conn):
 def test_delete_and_delete_absent(conn):
     db.upsert_event(conn, ev(source="manual", status="confirmed"))
     assert db.upsert_event(conn, ev(deleted=True, updated_at="2026-11-15T16:00:00Z")) == "deleted"
-    assert stored(conn) is None
-    assert db.upsert_event(conn, ev(deleted=True, updated_at="2026-11-15T17:00:00Z")) == "absent"
+    assert stored(conn)["deleted"] == 1
+    assert db.list_events(conn, None, "2026-11-01T00:00:00Z", 10, True) == []
+    assert db.upsert_event(conn, ev(deleted=True, updated_at="2026-11-15T17:00:00Z")) == "deleted"
+    assert db.upsert_event(conn, ev(uid="never:1", deleted=True)) == "absent"
+    assert stored(conn, "never:1") is None
 
 
 def test_list_hides_rejected_unless_asked(conn):
@@ -88,3 +91,18 @@ def test_list_drops_backfill_shadowed_by_device_event(conn):
                              origin_at="2026-11-14T02:00:00Z"))
     uids = [e["uid"] for e in db.list_events(conn, None, "2026-11-01T00:00:00Z", 100, False)]
     assert uids == ["envmonitor-1:7", "pi-backfill:2026-11-14T02:00:00Z"]
+
+
+def test_late_older_version_does_not_revive_deleted_event(conn):
+    db.upsert_event(conn, ev(source="manual", status="confirmed", updated_at="2026-11-15T15:00:00Z"))
+    assert db.upsert_event(conn, ev(deleted=True, updated_at="2026-11-15T16:00:00Z")) == "deleted"
+    assert db.upsert_event(conn, ev(source="manual", status="confirmed", updated_at="2026-11-15T15:30:00Z")) == "stale"
+    assert db.list_events(conn, None, "2026-11-01T00:00:00Z", 10, True) == []
+
+
+def test_backfill_not_shadowed_by_other_device(conn):
+    db.upsert_event(conn, ev(uid="pi-backfill:2026-11-15T14:00:00Z"))
+    db.upsert_event(conn, ev(uid="tank2:1", device="tank2", occurred_at="2026-11-15T14:30:00Z",
+                             origin_at="2026-11-15T14:30:00Z"))
+    uids = [e["uid"] for e in db.list_events(conn, "envmonitor-1", "2026-11-01T00:00:00Z", 10, False)]
+    assert uids == ["pi-backfill:2026-11-15T14:00:00Z"]

@@ -59,7 +59,8 @@ BACKFILL_PREFIX = "pi-backfill:"
 
 
 def upsert_event(conn, event):
-    """Stores a synced event; the newest updated_at wins and deleted=True removes the row.
+    """Stores a synced event; the newest updated_at wins. deleted=True keeps a hidden tombstone, so a late
+    older version can't bring the event back.
     Returns "created", "stored", "stale" (a newer version is already stored), "deleted" or "absent"."""
     existing = conn.execute("SELECT updated_at FROM events WHERE uid = ?", (event["uid"],)).fetchone()
     if existing is not None and existing["updated_at"] > event["updated_at"]:
@@ -67,7 +68,8 @@ def upsert_event(conn, event):
     if event.get("deleted"):
         if existing is None:
             return "absent"
-        conn.execute("DELETE FROM events WHERE uid = ?", (event["uid"],))
+        conn.execute("UPDATE events SET deleted = 1, updated_at = ? WHERE uid = ?",
+                     (event["updated_at"], event["uid"]))
         return "deleted"
     values = [event.get(column) for column in EVENT_COLUMNS]
     if existing is None:
@@ -75,14 +77,14 @@ def upsert_event(conn, event):
                      f"VALUES ({', '.join('?' * len(EVENT_COLUMNS))})", values)
         return "created"
     assignments = ", ".join(f"{column} = ?" for column in EVENT_COLUMNS[1:])
-    conn.execute(f"UPDATE events SET {assignments} WHERE uid = ?", (*values[1:], event["uid"]))
+    conn.execute(f"UPDATE events SET {assignments}, deleted = 0 WHERE uid = ?", (*values[1:], event["uid"]))
     return "stored"
 
 
 def list_events(conn, device, since, limit, include_rejected):
     """Events newest first with occurred_at >= since (UTC text); all devices when device is None.
     A backfilled event is left out when a device event of the same kind sits within 2 hours of it."""
-    conditions, values = ["e.occurred_at >= ?"], [since]
+    conditions, values = ["e.occurred_at >= ?", "e.deleted = 0"], [since]
     if device is not None:
         conditions.append("e.device = ?")
         values.append(device)
@@ -90,7 +92,7 @@ def list_events(conn, device, since, limit, include_rejected):
         conditions.append("e.status != 'rejected'")
     shadowed = (
         "e.uid LIKE 'pi-backfill:%' AND EXISTS (SELECT 1 FROM events d WHERE d.kind = e.kind"
-        " AND d.uid NOT LIKE 'pi-backfill:%'"
+        " AND d.device = e.device AND d.deleted = 0 AND d.uid NOT LIKE 'pi-backfill:%'"
         " AND abs(julianday(d.occurred_at) - julianday(e.occurred_at)) <= 2.0 / 24)"
     )
     conditions.append(f"NOT ({shadowed})")
