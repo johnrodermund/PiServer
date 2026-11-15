@@ -150,7 +150,7 @@ Run: `pytest`. Expected: PASS.
 cp C:/Users/user/ClaudeProjects/Llama/ph-review/data/readings.db* "$TMP/" && ENVMONITOR_DB="$TMP/readings.db" python agent/backfill_events.py
 ```
 
-Expected: exactly the 9 top-ups at 11-05 21:16, 11-06 12:56, 11-07 15:56, 11-08 14:33, 11-10 01:23, 11-10 19:33, 11-11 18:23, 11-13 01:53 and 11-13 21:23 UTC. Running it a second time stores nothing new.
+Expected: exactly the 9 top-ups at 11-05 21:16, 11-06 12:56, 11-07 15:56, 11-08 14:33, 11-10 01:23, 11-10 19:43, 11-11 18:23, 11-13 01:53 and 11-13 21:23 UTC. Running it a second time stores nothing new.
 
 - [ ] **Step 6: Commit**
 

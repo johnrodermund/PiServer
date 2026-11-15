@@ -36,7 +36,7 @@ The end goal, not part of this build, is for the reviewer's LLM step (upstream, 
 ## Evidence from real data (Nov 5–15, 2026, 1,609 readings, 10-minute interval)
 
 - EC is about 234–257 µS. The median change between consecutive readings is 0.43 µS.
-- Top-ups appear as a step-down of 4–11 µS in EC, about once a day. The rule below finds exactly 9 on this data, at a threshold of either 3.0 or 4.0 µS (UTC): 11-05 21:16, 11-06 12:56, 11-07 15:56, 11-08 14:33, 11-10 01:23, 11-10 19:33, 11-11 18:23, 11-13 01:53, 11-13 21:23.
+- Top-ups appear as a step-down of 4–11 µS in EC, about once a day. The rule below finds exactly 9 on this data, at a threshold of either 3.0 or 4.0 µS (UTC): 11-05 21:16, 11-06 12:56, 11-07 15:56, 11-08 14:33, 11-10 01:23, 11-10 19:43, 11-11 18:23, 11-13 01:53, 11-13 21:23.
 - Tap versus DI can't be read from pH yet: most top-ups fell inside the daily CO₂ dip (08:00–16:00 local) or its recovery. A pH rule mislabelled 4 of 9.
 - No feeding happened in this period, so the feeding signature is unknown.
 - pH readings were noisy (a median of 0.11 between consecutive readings). A firmware fix is on EnvMonitor branch `ph-hum-sampling` and hasn't been verified on the device yet.
@@ -72,7 +72,7 @@ The analysis script and data copy are in `C:\Users\user\ClaudeProjects\Llama\ph-
 - **Detection:** runs after each recorded reading, over the last 12 readings in the reading log. Comparing the median EC of readings 1–6 with readings 7–12, a drop of at least `topup_min_drop` means a top-up at reading 7. A rise of at least `feeding_min_rise`, only when `feeding_enabled` is on, means a feeding. Windows with a missing value or a gap over 25 minutes are skipped.
   - Because it needs 6 readings after the step, an event appears about an hour after it happened.
   - A candidate within 2 hours (by `occurred_at` or `origin_at`) of an existing event of the same kind, including rejected ones, is dropped.
-  - When two candidates fall within 2 hours, the larger one wins. Since the window slides one reading at a time, a new candidate within 2 hours of a weaker suggested event replaces it, but only while that event is still `suggested` and unedited.
+  - When two candidates fall within 2 hours, the larger median drop wins, and an exact tie goes to the larger mean drop, which peaks at the step itself. Since the window slides one reading at a time, a new candidate within 2 hours of a weaker suggested event replaces it, but only while that event is still `suggested` and unedited.
   - Detected top-ups get `detail = unknown`. The owner sets DI or tap when confirming.
 - **Settings:** `topup_min_drop` (default 3.0), `feeding_min_rise` (5.0) and `feeding_enabled` (false) are stored in NVS. They're read and saved through the device's settings, so changing them needs no firmware update.
 - **Storage:** up to 100 events in `/events.txt` on LittleFS, plus the next `seq`. The list is changed in RAM under a lock and saved from `loop()` as a slow step, the same way readings are. When full, the oldest synced event is dropped first. An unsynced event is dropped only if every event is unsynced, and that's counted and shown in Diagnostics.
