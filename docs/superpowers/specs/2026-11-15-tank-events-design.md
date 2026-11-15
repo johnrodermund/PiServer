@@ -86,7 +86,7 @@ The analysis script and data copy are in `C:\Users\user\ClaudeProjects\Llama\ph-
 ### Pi (long-term store)
 
 - **`events` table:** the record above, plus `received_at`. `uid` is unique.
-- **`PUT /events/{uid}`:** adds or updates an event; the device sends it with the token. The latest change wins: an update whose `updated_at` is older than the stored one is ignored and still returns 200, so the device stops resending. `deleted: true` deletes the row.
+- **`PUT /events/{uid}`:** adds or updates an event; the device sends it with the token. The latest change wins: an update whose `updated_at` is older than the stored one is ignored and still returns 200, so the device stops resending. `deleted: true` keeps a hidden tombstone, so a late older version can't bring the event back.
 - **`GET /events?device=&days=30&limit=200`:** newest first. For the future Android app, cloud dashboards and the reviewer. Rejected events are included only with `include_rejected=true`.
 - **Backfill:** a one-off script runs the same detection rule over the Pi's full reading history. It adds the 9 historical top-ups (uid `pi-backfill:<origin_at>`, `suggested`, `unknown`). These exist only upstream; the device only covers about 33 hours and doesn't need them.
 - **Later:** the reviewer reads events from this table. The cloud implements the same two endpoints.
