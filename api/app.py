@@ -2,12 +2,12 @@
 import os
 import secrets
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Literal, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
-from pydantic import AwareDatetime, BaseModel, Field
+from fastapi import Depends, FastAPI, Header, HTTPException, Path as PathParam, Query, Response, status
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 import db
 import llm
@@ -63,6 +63,33 @@ class Thresholds(BaseModel):
     stuck_min_count: int = Field(ge=2)
     silent_intervals: int = Field(ge=1)
     default_interval_s: Positive
+
+
+class EventIn(BaseModel):
+    """One tank event as a device syncs it. The device is the only writer, so the newest updated_at wins."""
+    device: str = Field(min_length=1, max_length=64)
+    occurred_at: AwareDatetime
+    origin_at: Optional[AwareDatetime] = None
+    kind: Literal["topup", "feeding", "buffer", "water_change", "other"]
+    detail: Optional[Literal["di", "tap", "unknown"]] = None
+    source: Literal["detected", "manual"]
+    status: Literal["suggested", "confirmed", "rejected"]
+    ec_before: SensorValue = Field(default=None, allow_inf_nan=False)
+    ec_after: SensorValue = Field(default=None, allow_inf_nan=False)
+    ph_before: SensorValue = Field(default=None, allow_inf_nan=False)
+    ph_after: SensorValue = Field(default=None, allow_inf_nan=False)
+    note: Optional[str] = Field(default=None, max_length=200)
+    updated_at: AwareDatetime
+    deleted: bool = False
+
+    @model_validator(mode="after")
+    def detail_only_for_topups(self):
+        if self.detail is not None and self.kind != "topup":
+            raise ValueError("detail is only for topup events")
+        return self
+
+
+EventUid = Annotated[str, PathParam(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9._:-]+$")]
 
 
 def require_token(authorization: Optional[str] = Header(default=None)):
@@ -201,3 +228,31 @@ def put_thresholds(thresholds: Thresholds):
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error))
     return data
+
+
+@app.put("/events/{uid}", dependencies=[Depends(require_token)])
+def put_event(uid: EventUid, event: EventIn, response: Response):
+    """Adds or updates one synced event. 201 when new; 200 when updated, stale, deleted or absent,
+    so the device stops resending in every case."""
+    record = event.model_dump()
+    for key in ("occurred_at", "origin_at", "updated_at"):
+        if record[key] is not None:
+            record[key] = utc_text(record[key])
+    record["uid"] = uid
+    with connect() as conn:
+        result = db.upsert_event(conn, record)
+    response.status_code = status.HTTP_201_CREATED if result == "created" else status.HTTP_200_OK
+    return {"result": result}
+
+
+@app.get("/events", dependencies=[Depends(require_token)])
+def list_events(
+    device: Optional[str] = None,
+    days: int = Query(default=30, ge=1, le=365),
+    limit: int = Query(default=200, ge=1, le=1000),
+    include_rejected: bool = False,
+):
+    """Tank events in the last `days`, newest first."""
+    since = utc_text(now() - timedelta(days=days))
+    with connect() as conn:
+        return {"events": db.list_events(conn, device, since, limit, include_rejected)}
