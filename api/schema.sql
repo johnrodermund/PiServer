@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS events (
   device      TEXT NOT NULL,
   occurred_at TEXT NOT NULL,         -- UTC: YYYY-MM-DDTHH:MM:SSZ
   origin_at   TEXT,                  -- when a detected event was first found; edits never change it
-  kind        TEXT NOT NULL CHECK (kind IN ('topup', 'feeding', 'buffer', 'water_change', 'other')),
+  kind        TEXT NOT NULL CHECK (kind IN ('topup', 'feeding', 'buffer', 'water_change', 'other', 'ph_swing', 'nutrients')),
   detail      TEXT CHECK (detail IS NULL OR detail IN ('di', 'tap', 'unknown')),
   source      TEXT NOT NULL CHECK (source IN ('detected', 'manual')),
   status      TEXT NOT NULL CHECK (status IN ('suggested', 'confirmed', 'rejected')),

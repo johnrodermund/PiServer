@@ -106,3 +106,20 @@ def test_backfill_not_shadowed_by_other_device(conn):
                              origin_at="2026-11-15T14:30:00Z"))
     uids = [e["uid"] for e in db.list_events(conn, "envmonitor-1", "2026-11-01T00:00:00Z", 10, False)]
     assert uids == ["pi-backfill:2026-11-15T14:00:00Z"]
+
+
+def test_init_db_migrates_old_kind_check(tmp_path):
+    path = tmp_path / "readings.db"
+    old = db.SCHEMA.read_text().replace(", 'ph_swing', 'nutrients'", "")
+    with db.connect(path) as conn:
+        conn.executescript(old)
+        db.upsert_event(conn, ev())
+    db.init_db(path)
+    db.init_db(path)
+    with db.connect(path) as conn:
+        assert stored(conn)["kind"] == "topup"
+        assert db.upsert_event(conn, ev(uid="envmonitor-1:2", kind="ph_swing", detail=None)) == "created"
+        assert db.upsert_event(conn, ev(uid="envmonitor-1:3", kind="nutrients", detail=None)) == "created"
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'events'").fetchone()[0]
+        assert "ph_swing" in sql
+        assert conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE name = 'events_by_time'").fetchone()[0] == 1

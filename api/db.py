@@ -15,7 +15,20 @@ def connect(path):
 def init_db(path):
     """Creates any missing tables and indexes. Safe to run on every start."""
     with connect(path) as conn:
+        _migrate_event_kinds(conn)
         conn.executescript(SCHEMA.read_text())
+
+
+def _migrate_event_kinds(conn):
+    """Rebuilds an events table whose kind CHECK predates ph_swing and nutrients (SQLite can't alter a CHECK)."""
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'events'").fetchone()
+    if row is None or "'ph_swing'" in row[0]:
+        return
+    columns = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(events)"))
+    conn.executescript(
+        "BEGIN; ALTER TABLE events RENAME TO events_old; DROP INDEX IF EXISTS events_by_time; "
+        + SCHEMA.read_text()
+        + f"; INSERT INTO events ({columns}) SELECT {columns} FROM events_old; DROP TABLE events_old; COMMIT;")
 
 
 def readings_between(conn, device, start, end):
