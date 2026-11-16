@@ -70,7 +70,7 @@ class EventIn(BaseModel):
     device: str = Field(min_length=1, max_length=64)
     occurred_at: AwareDatetime
     origin_at: Optional[AwareDatetime] = None
-    kind: Literal["topup", "feeding", "buffer", "water_change", "other"]
+    kind: Literal["topup", "feeding", "buffer", "water_change", "other", "ph_swing", "nutrients"]
     detail: Optional[Literal["di", "tap", "unknown"]] = None
     source: Literal["detected", "manual"]
     status: Literal["suggested", "confirmed", "rejected"]

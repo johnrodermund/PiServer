@@ -103,3 +103,13 @@ def test_get_bounds_are_422(client, auth, query):
 def test_events_need_token(client):
     assert client.get("/events").status_code == 401
     assert client.put("/events/envmonitor-1:1", json=body()).status_code == 401
+
+
+def test_new_kinds_are_stored(client, auth):
+    r = put(client, auth, uid="envmonitor-1:20", kind="ph_swing", detail=None, status="confirmed",
+            ec_before=None, ec_after=None)
+    assert r.status_code == 201
+    r = put(client, auth, uid="envmonitor-1:21", kind="nutrients", detail=None, status="suggested")
+    assert r.status_code == 201
+    kinds = {e["kind"] for e in listed(client, auth)}
+    assert {"ph_swing", "nutrients"} <= kinds
