@@ -33,6 +33,8 @@ All endpoints except `/health` need `Authorization: Bearer <token>`.
 | `GET /reports/latest` | The newest report, or 404 if there are none |
 | `GET /thresholds` | The ranges and flag limits |
 | `PUT /thresholds` | Replace them. Returns 422, keeping the old ones, if an ideal range isn't inside its sensor-fault range |
+| `PUT /events/{uid}` | Store a tank event (top-up, feeding…) synced from a device, whose `uid` is `<device>:<seq>`. The newest `updated_at` wins, and `"deleted": true` removes it. Returns 201 when new; otherwise 200 with `result` set to `stored`, `stale`, `deleted` or `absent` |
+| `GET /events` | Events newest first: `device`, `days` 1–365 (default 30), `limit` 1–1000 (default 200), `include_rejected` (default false). Returns `{"events": [...]}` |
 
 Timestamps are UTC, as `YYYY-MM-DDTHH:MM:SSZ`.
 
