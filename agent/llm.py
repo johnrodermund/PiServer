@@ -5,13 +5,15 @@ summary, and every reply is checked; anything that fails falls back to template 
 """
 import hashlib
 import json
+import os
 import re
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-OLLAMA_URL = "http://192.168.1.50:11434/api/chat"
+# The reviewer runs on the same Pi as Ollama; set OLLAMA_URL to reach one on another machine.
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434/api/chat")
 MODEL = "qwen2.5:1.5b"
 TIMEOUT_S = 240
 MAX_HEADLINE = 90
